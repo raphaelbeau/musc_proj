@@ -1,8 +1,4 @@
-// test appli
-
-
-
-//=========================================================
+// =========================================================
 // Fonte — app.js
 // Initialisation Supabase + navigation par onglets + export/import JSON
 // =========================================================
@@ -312,7 +308,9 @@ async function renderDaySummary() {
       const { data: series, error: seriesError } = await supabaseClient
         .from('series')
         .select('exercice_id, poids_kg, reps, exercices ( nom )')
-        .in('seance_id', muscuIds);
+        .in('seance_id', muscuIds)
+        .order('ordre_exercice', { ascending: true })
+        .order('ordre', { ascending: true });
       if (seriesError) throw seriesError;
 
       const parExercice = new Map();
@@ -707,8 +705,8 @@ function renderExercicesList() {
     seanceExosList.appendChild(seanceEmptyHint);
     return;
   }
-  currentSeance.exercices.forEach((exo) => {
-    seanceExosList.appendChild(buildExerciceBlock(exo));
+  currentSeance.exercices.forEach((exo, index) => {
+    seanceExosList.appendChild(buildExerciceBlock(exo, index, currentSeance.exercices.length));
   });
 }
 
@@ -777,18 +775,61 @@ function buildSerieRow(exo, serie, refreshRows) {
   return row;
 }
 
-function buildExerciceBlock(exo) {
+// Déplace l'exercice d'une position (direction = -1 pour monter, +1 pour descendre).
+function moveExerciceInSeance(exo, direction) {
+  const list = currentSeance.exercices;
+  const from = list.indexOf(exo);
+  const to = from + direction;
+  if (from < 0 || to < 0 || to >= list.length) return;
+  [list[from], list[to]] = [list[to], list[from]];
+  renderExercicesList();
+  scheduleDraftSave();
+}
+
+function buildExerciceBlock(exo, index, total) {
   const wrap = document.createElement('div');
   wrap.className = 'bg-fonte-panel border border-fonte-border p-4';
 
   const header = document.createElement('div');
-  header.className = 'flex items-center justify-between mb-3 gap-2';
-  header.innerHTML = `
-    <div>
-      <h3 class="font-display text-base uppercase tracking-wide">${escapeHtml(exo.nom)}</h3>
-      <span class="text-xs font-mono text-fonte-muted">${exo.unite_charge === 'par_cote' ? 'Charge par côté' : 'Charge totale'}</span>
-    </div>
+  header.className = 'flex items-center mb-3 gap-3';
+
+  // Colonne d'ordre : ▲ / numéro / ▼
+  const orderCol = document.createElement('div');
+  orderCol.className = 'flex flex-col items-center shrink-0';
+  const arrowClass = 'text-fonte-muted hover:text-fonte-amber transition-colors disabled:opacity-25 disabled:cursor-not-allowed text-xs leading-none px-2 py-1';
+
+  const btnUp = document.createElement('button');
+  btnUp.type = 'button';
+  btnUp.className = arrowClass;
+  btnUp.textContent = '▲';
+  btnUp.setAttribute('aria-label', "Monter l'exercice");
+  btnUp.disabled = index === 0;
+  btnUp.addEventListener('click', () => moveExerciceInSeance(exo, -1));
+
+  const orderNum = document.createElement('span');
+  orderNum.className = 'font-mono text-sm text-fonte-amber';
+  orderNum.textContent = String(index + 1);
+
+  const btnDown = document.createElement('button');
+  btnDown.type = 'button';
+  btnDown.className = arrowClass;
+  btnDown.textContent = '▼';
+  btnDown.setAttribute('aria-label', "Descendre l'exercice");
+  btnDown.disabled = index === total - 1;
+  btnDown.addEventListener('click', () => moveExerciceInSeance(exo, 1));
+
+  orderCol.appendChild(btnUp);
+  orderCol.appendChild(orderNum);
+  orderCol.appendChild(btnDown);
+  header.appendChild(orderCol);
+
+  const titleBox = document.createElement('div');
+  titleBox.className = 'flex-1 min-w-0';
+  titleBox.innerHTML = `
+    <h3 class="font-display text-base uppercase tracking-wide">${escapeHtml(exo.nom)}</h3>
+    <span class="text-xs font-mono text-fonte-muted">${exo.unite_charge === 'par_cote' ? 'Charge par côté' : 'Charge totale'}</span>
   `;
+  header.appendChild(titleBox);
 
   const btnGroup = document.createElement('div');
   btnGroup.className = 'flex items-center gap-2 shrink-0';
@@ -870,6 +911,7 @@ async function loadExistingSeries(seanceId) {
     .from('series')
     .select('*, exercices ( id, nom, unite_charge )')
     .eq('seance_id', seanceId)
+    .order('ordre_exercice', { ascending: true })
     .order('ordre', { ascending: true });
   if (error) {
     console.error('Erreur chargement des séries existantes :', error);
@@ -1099,7 +1141,7 @@ async function saveSeance() {
     if (deleteError) throw deleteError;
 
     const rowsToInsert = [];
-    currentSeance.exercices.forEach((exo) => {
+    currentSeance.exercices.forEach((exo, exoIndex) => {
       exo.series.forEach((s, index) => {
         rowsToInsert.push({
           seance_id: seanceId,
@@ -1107,7 +1149,8 @@ async function saveSeance() {
           type: s.type,
           poids_kg: s.poids_kg,
           reps: s.reps,
-          ordre: index
+          ordre: index,
+          ordre_exercice: exoIndex
         });
       });
     });
@@ -1601,7 +1644,7 @@ function renderFetichesList() {
           <button type="button" data-role="delete" class="font-mono text-xs px-3 py-1.5 border border-fonte-border text-fonte-muted hover:text-fonte-amber hover:border-fonte-amber transition-colors">Supprimer</button>
         </div>
       </div>
-      <p class="text-xs font-mono text-fonte-muted">${noms.length ? escapeHtml(noms.join(' · ')) : 'Aucun exercice dans ce modèle.'}</p>
+      <p class="text-xs font-mono text-fonte-muted">${noms.length ? escapeHtml(noms.map((n, i) => `${i + 1}. ${n}`).join('  ·  ')) : 'Aucun exercice dans ce modèle.'}</p>
     `;
     card.querySelector('[data-role="edit"]').addEventListener('click', () => openFeticheModal(f));
     card.querySelector('[data-role="delete"]').addEventListener('click', () => deleteFetiche(f));
@@ -1623,7 +1666,7 @@ function renderFeticheModalExosList() {
 
     const label = document.createElement('span');
     label.className = 'text-sm flex-1';
-    label.textContent = exo.nom;
+    label.innerHTML = `<span class="font-mono text-fonte-amber mr-2">${index + 1}.</span>${escapeHtml(exo.nom)}`;
     row.appendChild(label);
 
     const unitTag = document.createElement('span');
