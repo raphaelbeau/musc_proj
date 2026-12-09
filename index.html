@@ -500,6 +500,28 @@
       <div id="lib-autre-list" class="space-y-2 max-h-64 overflow-y-auto hidden"></div>
 
       <p id="lib-status" class="text-xs font-mono text-fonte-muted min-h-[1.25rem] mt-2"></p>
+
+      <hr class="border-fonte-border my-5" />
+
+      <h3 class="font-display text-sm uppercase tracking-wide mb-3">Cibles de reps</h3>
+      <p class="text-xs font-mono text-fonte-muted mb-3">
+        Donnez un nom à un motif de répétitions : un élément par série, séparés par des tirets
+        (8-8-8 ou 8/10-8/10-10/12). Vous la choisissez ensuite par exercice, séance par séance.
+      </p>
+
+      <div class="flex flex-wrap gap-2 mb-3">
+        <input id="cible-new-nom" type="text" placeholder="Nom (ex : Pyramide)"
+          class="flex-1 min-w-[8rem] bg-fonte-panel2 border border-fonte-border text-sm px-3 py-2 focus:outline-none focus:border-fonte-amber" />
+        <input id="cible-new-motif" type="text" placeholder="Motif (ex : 8/10-8/10-10/12)"
+          class="flex-1 min-w-[9rem] bg-fonte-panel2 border border-fonte-border text-sm font-mono px-3 py-2 focus:outline-none focus:border-fonte-amber" />
+        <button id="btn-add-cible" type="button"
+          class="font-display uppercase tracking-wide text-xs px-4 py-2 bg-fonte-amber text-fonte-bg font-medium hover:bg-fonte-amberDark transition-colors">
+          Ajouter
+        </button>
+      </div>
+
+      <div id="lib-cibles-list" class="space-y-2 max-h-64 overflow-y-auto"></div>
+      <p id="cibles-status" class="text-xs font-mono text-fonte-muted min-h-[1.25rem] mt-2"></p>
     </div>
   </div>
 
