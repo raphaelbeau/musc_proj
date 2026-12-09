@@ -363,6 +363,18 @@
       <div id="fetiches-list" class="space-y-3">
         <p id="fetiches-empty-hint" class="text-sm text-fonte-muted font-mono">Aucune séance fétiche pour l'instant.</p>
       </div>
+
+      <p id="fetiches-status" class="text-xs font-mono text-fonte-muted min-h-[1.25rem] mt-2"></p>
+
+      <!-- Fétiches archivées : rangées à part, consultables et restaurables -->
+      <div id="fetiches-archived-block" class="mt-6 hidden">
+        <button id="btn-toggle-archived" type="button"
+          class="flex items-center gap-2 font-display uppercase tracking-wide text-xs text-fonte-muted hover:text-fonte-amber transition-colors">
+          <span id="archived-chevron">&#9656;</span>
+          <span id="archived-toggle-label">Archivées (0)</span>
+        </button>
+        <div id="fetiches-archived-list" class="space-y-3 mt-3 hidden"></div>
+      </div>
     </section>
 
     <!-- Onglet Bilan -->
