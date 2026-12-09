@@ -13,7 +13,7 @@ const SUPABASE_ANON_KEY = 'sb_publishable_7y1e1M0Dcy7B7k89G2eq1w_gegUKKcM';
 // Liste des tables gérées par l'application, dans un ORDRE DE DÉPENDANCE
 // (une table ne référence que des tables qui la précèdent dans cette liste).
 // Cet ordre est utilisé tel quel pour l'export et inversé pour l'import.
-const TABLES = ['exercices', 'exercices_autres', 'fetiches', 'seances', 'series', 'autres_sports'];
+const TABLES = ['exercices', 'exercices_autres', 'cibles_reps', 'fetiches', 'seances', 'series', 'autres_sports'];
 
 const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -95,6 +95,7 @@ document.getElementById('btn-open-settings').addEventListener('click', () => {
   settingsModal.classList.remove('hidden');
   loadLibMuscuList();
   loadLibAutreList();
+  loadCiblesCache();
 });
 document.getElementById('btn-close-settings-modal').addEventListener('click', () => settingsModal.classList.add('hidden'));
 settingsModal.addEventListener('click', (event) => {
@@ -663,7 +664,7 @@ async function loadHistory(exerciceId, panelEl) {
   try {
     const { data: rows, error } = await supabaseClient
       .from('series')
-      .select('seance_id, poids_kg, reps, type, seances ( date )')
+      .select('seance_id, poids_kg, reps, type, cible_nom, seances ( date )')
       .eq('exercice_id', exerciceId);
     if (error) throw error;
 
@@ -671,7 +672,7 @@ async function loadHistory(exerciceId, panelEl) {
     (rows || []).forEach((r) => {
       const date = r.seances?.date;
       if (!date) return;
-      if (!bySeance.has(r.seance_id)) bySeance.set(r.seance_id, { date, series: [] });
+      if (!bySeance.has(r.seance_id)) bySeance.set(r.seance_id, { date, cible: r.cible_nom || null, series: [] });
       bySeance.get(r.seance_id).series.push({ poids_kg: r.poids_kg, reps: r.reps, type: r.type });
     });
 
@@ -689,7 +690,8 @@ async function loadHistory(exerciceId, panelEl) {
         const detail = s.series
           .map((se) => `${se.poids_kg}kg×${se.reps}${se.type === 'echec' ? ' (échec)' : ''}`)
           .join(' · ');
-        return `<div class="mb-1"><span class="text-fonte-text">${s.date}</span> — ${detail}</div>`;
+        const cibleTag = s.cible ? ` <span class="text-fonte-amber">[${escapeHtml(s.cible)}]</span>` : '';
+        return `<div class="mb-1"><span class="text-fonte-text">${s.date}</span>${cibleTag} — ${detail}</div>`;
       })
       .join('');
   } catch (err) {
@@ -715,8 +717,19 @@ function buildSerieRow(exo, serie, refreshRows) {
   row.className = 'flex items-center gap-2';
 
   const badge = document.createElement('span');
-  badge.className = 'text-[0.65rem] font-mono uppercase w-12 ' + (serie.type === 'echec' ? 'text-fonte-amber' : 'text-fonte-muted');
-  badge.textContent = serie.type === 'echec' ? 'Échec' : 'Std';
+  badge.className = 'flex flex-col leading-tight w-14 shrink-0';
+  const typeLabel = document.createElement('span');
+  typeLabel.className = 'text-[0.65rem] font-mono uppercase ' + (serie.type === 'echec' ? 'text-fonte-amber' : 'text-fonte-muted');
+  typeLabel.textContent = serie.type === 'echec' ? 'Échec' : 'Std';
+  badge.appendChild(typeLabel);
+  const cibleSerie = targetForSerie(parseCibleMotif(exo.cible_motif), exo.series.indexOf(serie));
+  if (cibleSerie) {
+    const cibleLabel = document.createElement('span');
+    cibleLabel.className = 'text-[0.65rem] font-mono text-fonte-text';
+    cibleLabel.title = 'Cible de répétitions';
+    cibleLabel.textContent = '→ ' + cibleSerie;
+    badge.appendChild(cibleLabel);
+  }
   row.appendChild(badge);
 
   const poidsInput = document.createElement('input');
@@ -849,6 +862,8 @@ function buildExerciceBlock(exo, index, total) {
   header.appendChild(btnGroup);
   wrap.appendChild(header);
 
+  wrap.appendChild(buildCibleRow(exo));
+
   const historyPanel = document.createElement('div');
   historyPanel.className = 'hidden bg-fonte-panel2 border border-fonte-border p-3 mb-3 text-xs font-mono text-fonte-muted';
   wrap.appendChild(historyPanel);
@@ -923,7 +938,7 @@ async function loadExistingSeries(seanceId) {
     const exo = s.exercices;
     if (!exo) return;
     if (!byExercice.has(exo.id)) {
-      byExercice.set(exo.id, { exercice_id: exo.id, nom: exo.nom, unite_charge: exo.unite_charge, series: [] });
+      byExercice.set(exo.id, { exercice_id: exo.id, nom: exo.nom, unite_charge: exo.unite_charge, cible_nom: s.cible_nom || null, cible_motif: s.cible_motif || null, series: [] });
     }
     byExercice.get(exo.id).series.push({
       localId: makeLocalId(), id: s.id, type: s.type, poids_kg: Number(s.poids_kg), reps: s.reps
@@ -1150,7 +1165,9 @@ async function saveSeance() {
           poids_kg: s.poids_kg,
           reps: s.reps,
           ordre: index,
-          ordre_exercice: exoIndex
+          ordre_exercice: exoIndex,
+          cible_nom: exo.cible_nom || null,
+          cible_motif: exo.cible_motif || null
         });
       });
     });
@@ -2912,3 +2929,257 @@ function renderLibAutreList(rows) {
     libAutreList.appendChild(row);
   });
 }
+
+// ---------------------------------------------------------
+// 13. Cibles de reps nommées (ex : "Pyramide" = 8/10-8/10-10/12)
+// ---------------------------------------------------------
+// Une cible = un nom + un motif écrit avec des tirets, un élément par série
+// ("8-8-8", "8/10-8/10-10/12"). Elle se choisit par exercice et par séance, et
+// est enregistrée comme copie figée sur les séries : modifier ou supprimer la
+// cible dans la bibliothèque ne change donc jamais l'historique.
+let ciblesCache = [];
+
+const libCiblesList = document.getElementById('lib-cibles-list');
+const ciblesStatus = document.getElementById('cibles-status');
+
+function parseCibleMotif(motif) {
+  if (!motif) return [];
+  return motif.split(/\s*[-–—]\s*/).map((p) => p.trim()).filter(Boolean);
+}
+
+// Cible de la série n° index. Un motif d'un seul élément vaut pour toutes les séries.
+function targetForSerie(parts, index) {
+  if (parts.length === 0) return null;
+  if (parts.length === 1) return parts[0];
+  return parts[index] || null;
+}
+
+function cibleErrorMessage(err, fallback) {
+  return err.code === '23505' ? 'Une cible porte déjà ce nom : choisissez-en un autre.' : fallback;
+}
+
+async function loadCiblesCache() {
+  try {
+    const { data, error } = await supabaseClient.from('cibles_reps').select('*').order('nom');
+    if (error) throw error;
+    ciblesCache = data || [];
+  } catch (err) {
+    console.error('Erreur chargement des cibles de reps :', err);
+    ciblesCache = [];
+  }
+  renderLibCiblesList();
+  if (currentSeance) renderExercicesList();
+}
+
+async function insertCible(nom, motif) {
+  const { data, error } = await supabaseClient.from('cibles_reps').insert({ nom, motif }).select().single();
+  if (error) throw error;
+  ciblesCache.push(data);
+  ciblesCache.sort((a, b) => a.nom.localeCompare(b.nom));
+  return data;
+}
+
+// --- Ligne "Cible" d'un exercice dans la séance ---
+function buildCibleRow(exo) {
+  const box = document.createElement('div');
+  box.className = 'mb-3';
+
+  const line = document.createElement('div');
+  line.className = 'flex items-center gap-2 flex-wrap';
+
+  const label = document.createElement('span');
+  label.className = 'text-xs font-mono text-fonte-muted';
+  label.textContent = 'Cible';
+  line.appendChild(label);
+
+  const select = document.createElement('select');
+  select.className = 'bg-fonte-panel2 border border-fonte-border text-xs font-mono px-2 py-1.5 focus:outline-none focus:border-fonte-amber max-w-[11rem]';
+
+  const addOption = (value, text) => {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = text;
+    select.appendChild(opt);
+  };
+  addOption('', 'Aucune');
+  ciblesCache.forEach((c) => addOption(c.id, c.nom));
+
+  const match = ciblesCache.find((c) => c.nom === exo.cible_nom && c.motif === exo.cible_motif);
+  if (exo.cible_nom && !match) addOption('__keep__', `${exo.cible_nom} (enregistrée)`);
+  addOption('__new__', '+ Nouvelle cible…');
+  select.value = exo.cible_nom ? (match ? match.id : '__keep__') : '';
+  const currentValue = select.value;
+  line.appendChild(select);
+
+  const motifText = document.createElement('span');
+  motifText.className = 'text-xs font-mono text-fonte-text';
+  motifText.textContent = exo.cible_motif || '';
+  line.appendChild(motifText);
+  box.appendChild(line);
+
+  // Mini-formulaire de création à la volée
+  const form = document.createElement('div');
+  form.className = 'hidden mt-2 bg-fonte-panel2 border border-fonte-border p-3';
+  form.innerHTML = `
+    <p class="text-xs font-mono text-fonte-muted mb-2">Un élément par série, séparés par des tirets : 8-8-8 ou 8/10-8/10-10/12</p>
+    <div class="grid grid-cols-2 gap-2 mb-2">
+      <input type="text" data-role="nom" placeholder="Nom (ex : Pyramide)"
+        class="bg-fonte-panel border border-fonte-border text-xs px-2 py-1.5 focus:outline-none focus:border-fonte-amber" />
+      <input type="text" data-role="motif" placeholder="Motif (ex : 8/10-8/10-10/12)"
+        class="bg-fonte-panel border border-fonte-border text-xs font-mono px-2 py-1.5 focus:outline-none focus:border-fonte-amber" />
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="button" data-role="create"
+        class="font-display uppercase tracking-wide text-xs px-3 py-1.5 bg-fonte-amber text-fonte-bg font-medium hover:bg-fonte-amberDark transition-colors">Créer et appliquer</button>
+      <button type="button" data-role="cancel"
+        class="font-mono text-xs px-3 py-1.5 border border-fonte-border hover:border-fonte-amber transition-colors">Annuler</button>
+      <span data-role="status" class="text-xs font-mono text-fonte-muted"></span>
+    </div>
+  `;
+  box.appendChild(form);
+
+  const status = form.querySelector('[data-role="status"]');
+
+  select.addEventListener('change', () => {
+    const v = select.value;
+    if (v === '__new__') {
+      select.value = currentValue;
+      form.classList.remove('hidden');
+      form.querySelector('[data-role="nom"]').focus();
+      return;
+    }
+    if (v === '__keep__') return;
+    if (v === '') {
+      exo.cible_nom = null;
+      exo.cible_motif = null;
+    } else {
+      const c = ciblesCache.find((x) => x.id === v);
+      if (!c) return;
+      exo.cible_nom = c.nom;
+      exo.cible_motif = c.motif;
+    }
+    renderExercicesList();
+    scheduleDraftSave();
+  });
+
+  form.querySelector('[data-role="cancel"]').addEventListener('click', () => form.classList.add('hidden'));
+  form.querySelector('[data-role="create"]').addEventListener('click', async () => {
+    const nom = form.querySelector('[data-role="nom"]').value.trim();
+    const motif = form.querySelector('[data-role="motif"]').value.trim();
+    if (!nom || !motif) {
+      status.textContent = 'Nom et motif obligatoires.';
+      return;
+    }
+    status.textContent = 'Création…';
+    try {
+      const created = await insertCible(nom, motif);
+      exo.cible_nom = created.nom;
+      exo.cible_motif = created.motif;
+      renderExercicesList();
+      scheduleDraftSave();
+    } catch (err) {
+      console.error('Erreur création cible :', err);
+      status.textContent = cibleErrorMessage(err, 'Échec de la création (voir console).');
+    }
+  });
+
+  return box;
+}
+
+// --- Gestion de la bibliothèque (paramètres) ---
+function renderLibCiblesList() {
+  libCiblesList.innerHTML = '';
+  if (ciblesCache.length === 0) {
+    libCiblesList.innerHTML = '<p class="text-xs font-mono text-fonte-muted">Aucune cible pour l\'instant.</p>';
+    return;
+  }
+
+  ciblesCache.forEach((c) => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2 bg-fonte-panel2 border border-fonte-border px-3 py-2 flex-wrap';
+
+    const nomInput = document.createElement('input');
+    nomInput.type = 'text';
+    nomInput.value = c.nom;
+    nomInput.placeholder = 'Nom';
+    nomInput.className = 'flex-1 min-w-[6rem] bg-transparent text-sm focus:outline-none border-b border-transparent focus:border-fonte-amber';
+    row.appendChild(nomInput);
+
+    const motifInput = document.createElement('input');
+    motifInput.type = 'text';
+    motifInput.value = c.motif;
+    motifInput.placeholder = 'Motif';
+    motifInput.className = 'flex-1 min-w-[7rem] bg-transparent text-xs font-mono focus:outline-none border-b border-transparent focus:border-fonte-amber';
+    row.appendChild(motifInput);
+
+    const btnSave = document.createElement('button');
+    btnSave.type = 'button';
+    btnSave.className = 'font-mono text-xs px-2.5 py-1.5 border border-fonte-border hover:border-fonte-amber transition-colors shrink-0';
+    btnSave.textContent = 'Enregistrer';
+    btnSave.addEventListener('click', async () => {
+      const nom = nomInput.value.trim();
+      const motif = motifInput.value.trim();
+      if (!nom || !motif) {
+        ciblesStatus.textContent = 'Le nom et le motif sont obligatoires.';
+        return;
+      }
+      ciblesStatus.textContent = 'Enregistrement…';
+      try {
+        const { error } = await supabaseClient.from('cibles_reps').update({ nom, motif }).eq('id', c.id);
+        if (error) throw error;
+        ciblesStatus.textContent = `« ${nom} » mise à jour (les séances passées gardent l'ancienne valeur).`;
+        loadCiblesCache();
+      } catch (err) {
+        console.error('Erreur mise à jour cible :', err);
+        ciblesStatus.textContent = cibleErrorMessage(err, 'Échec de la mise à jour (voir console).');
+      }
+    });
+    row.appendChild(btnSave);
+
+    const btnDelete = document.createElement('button');
+    btnDelete.type = 'button';
+    btnDelete.className = 'font-mono text-xs px-2.5 py-1.5 border border-fonte-border text-fonte-muted hover:text-fonte-amber hover:border-fonte-amber transition-colors shrink-0';
+    btnDelete.textContent = 'Supprimer';
+    btnDelete.addEventListener('click', async () => {
+      if (!window.confirm(`Supprimer la cible « ${c.nom} » ? Les séances déjà enregistrées gardent leur cible.`)) return;
+      try {
+        const { error } = await supabaseClient.from('cibles_reps').delete().eq('id', c.id);
+        if (error) throw error;
+        ciblesStatus.textContent = `« ${c.nom} » supprimée.`;
+        loadCiblesCache();
+      } catch (err) {
+        console.error('Erreur suppression cible :', err);
+        ciblesStatus.textContent = 'Échec de la suppression (voir console).';
+      }
+    });
+    row.appendChild(btnDelete);
+
+    libCiblesList.appendChild(row);
+  });
+}
+
+document.getElementById('btn-add-cible').addEventListener('click', async () => {
+  const nomInput = document.getElementById('cible-new-nom');
+  const motifInput = document.getElementById('cible-new-motif');
+  const nom = nomInput.value.trim();
+  const motif = motifInput.value.trim();
+  if (!nom || !motif) {
+    ciblesStatus.textContent = 'Le nom et le motif sont obligatoires.';
+    return;
+  }
+  ciblesStatus.textContent = 'Création…';
+  try {
+    await insertCible(nom, motif);
+    nomInput.value = '';
+    motifInput.value = '';
+    ciblesStatus.textContent = `« ${nom} » créée.`;
+    renderLibCiblesList();
+    if (currentSeance) renderExercicesList();
+  } catch (err) {
+    console.error('Erreur création cible :', err);
+    ciblesStatus.textContent = cibleErrorMessage(err, 'Échec de la création (voir console).');
+  }
+});
+
+// Chargement initial (pour que les sélecteurs de cible soient prêts).
+loadCiblesCache();
