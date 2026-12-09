@@ -1623,50 +1623,102 @@ async function loadFetichesCache() {
 function renderFeticheQuickSelect() {
   const previousValue = feticheQuickSelect.value;
   feticheQuickSelect.innerHTML = '<option value="">Charger une fétiche…</option>';
-  fetichesCache.forEach((f) => {
+  fetichesCache.filter((f) => !f.archivee).forEach((f) => {
     const opt = document.createElement('option');
     opt.value = f.id;
     opt.textContent = f.nom;
     feticheQuickSelect.appendChild(opt);
   });
-  feticheQuickSelect.value = fetichesCache.some((f) => f.id === previousValue) ? previousValue : '';
+  feticheQuickSelect.value = fetichesCache.some((f) => !f.archivee && f.id === previousValue) ? previousValue : '';
 }
 
 function updateSeanceReposLabel() {
   seanceReposLabel.textContent = `Repos par défaut : ${currentSeance?.reposDefaultSecondes ?? 90}s`;
 }
 
+let archivedOpen = false;
+const fetichesStatus = document.getElementById('fetiches-status');
+const fetichesArchivedBlock = document.getElementById('fetiches-archived-block');
+const fetichesArchivedList = document.getElementById('fetiches-archived-list');
+const archivedToggleLabel = document.getElementById('archived-toggle-label');
+const archivedChevron = document.getElementById('archived-chevron');
+
+function buildFeticheCard(f, archived) {
+  const ids = f.exercices_ids_json || [];
+  const cibles = f.cibles_json || {};
+  const items = ids.map((id, i) => {
+    const nom = exercicesLookup.get(id)?.nom || '?';
+    const c = cibles[id];
+    return `${i + 1}. ${nom}${c ? ` [${c.nom}]` : ''}`;
+  });
+  const jourLabel = f.jour_defaut ? JOUR_LABELS[f.jour_defaut] : 'Aucun jour par défaut';
+
+  const card = document.createElement('div');
+  card.className = 'bg-fonte-panel border p-4 ' + (archived ? 'border-dashed border-fonte-border' : 'border-fonte-border');
+  const btn = 'font-mono text-xs px-3 py-1.5 border border-fonte-border transition-colors';
+  const btnMuted = btn + ' text-fonte-muted hover:text-fonte-amber hover:border-fonte-amber';
+  const btnNormal = btn + ' hover:border-fonte-amber';
+  card.innerHTML = `
+    <div class="flex flex-wrap items-start justify-between gap-3 mb-2">
+      <div>
+        <h3 class="font-display text-base uppercase tracking-wide">${escapeHtml(f.nom)}</h3>
+        <p class="text-xs font-mono text-fonte-muted mt-1">${jourLabel}${archived ? ' (ignoré tant qu\'archivée)' : ''} · repos ${f.repos_default_secondes ?? '—'}s · ${ids.length} exercice(s)</p>
+      </div>
+      <div class="flex flex-wrap gap-2 shrink-0">
+        ${archived
+          ? `<button type="button" data-role="restore" class="${btnNormal}">Restaurer</button>`
+          : `<button type="button" data-role="edit" class="${btnNormal}">Modifier</button>
+             <button type="button" data-role="archive" class="${btnMuted}">Archiver</button>`}
+        ${archived ? `<button type="button" data-role="edit" class="${btnMuted}">Modifier</button>` : ''}
+        <button type="button" data-role="delete" class="${btnMuted}">Supprimer</button>
+      </div>
+    </div>
+    <p class="text-xs font-mono text-fonte-muted">${items.length ? escapeHtml(items.join('  ·  ')) : 'Aucun exercice dans ce modèle.'}</p>
+  `;
+  card.querySelector('[data-role="edit"]').addEventListener('click', () => openFeticheModal(f));
+  card.querySelector('[data-role="delete"]').addEventListener('click', () => deleteFetiche(f));
+  card.querySelector('[data-role="archive"]')?.addEventListener('click', () => setFeticheArchived(f, true));
+  card.querySelector('[data-role="restore"]')?.addEventListener('click', () => setFeticheArchived(f, false));
+  return card;
+}
+
 function renderFetichesList() {
+  const actives = fetichesCache.filter((f) => !f.archivee);
+  const archivees = fetichesCache.filter((f) => f.archivee);
+
   fetichesListEl.innerHTML = '';
-  if (fetichesCache.length === 0) {
+  if (actives.length === 0) {
     fetichesListEl.appendChild(fetichesEmptyHint);
-    return;
+  } else {
+    actives.forEach((f) => fetichesListEl.appendChild(buildFeticheCard(f, false)));
   }
 
-  fetichesCache.forEach((f) => {
-    const ids = f.exercices_ids_json || [];
-    const noms = ids.map((id) => exercicesLookup.get(id)?.nom || '?');
-    const jourLabel = f.jour_defaut ? JOUR_LABELS[f.jour_defaut] : 'Aucun jour par défaut';
+  fetichesArchivedBlock.classList.toggle('hidden', archivees.length === 0);
+  archivedToggleLabel.textContent = `Archivées (${archivees.length})`;
+  archivedChevron.textContent = archivedOpen ? '▾' : '▸';
+  fetichesArchivedList.classList.toggle('hidden', !archivedOpen);
+  fetichesArchivedList.innerHTML = '';
+  archivees.forEach((f) => fetichesArchivedList.appendChild(buildFeticheCard(f, true)));
+}
 
-    const card = document.createElement('div');
-    card.className = 'bg-fonte-panel border border-fonte-border p-4';
-    card.innerHTML = `
-      <div class="flex items-start justify-between gap-3 mb-2">
-        <div>
-          <h3 class="font-display text-base uppercase tracking-wide">${escapeHtml(f.nom)}</h3>
-          <p class="text-xs font-mono text-fonte-muted mt-1">${jourLabel} · repos ${f.repos_default_secondes ?? '—'}s · ${ids.length} exercice(s)</p>
-        </div>
-        <div class="flex gap-2 shrink-0">
-          <button type="button" data-role="edit" class="font-mono text-xs px-3 py-1.5 border border-fonte-border hover:border-fonte-amber transition-colors">Modifier</button>
-          <button type="button" data-role="delete" class="font-mono text-xs px-3 py-1.5 border border-fonte-border text-fonte-muted hover:text-fonte-amber hover:border-fonte-amber transition-colors">Supprimer</button>
-        </div>
-      </div>
-      <p class="text-xs font-mono text-fonte-muted">${noms.length ? escapeHtml(noms.map((n, i) => `${i + 1}. ${n}`).join('  ·  ')) : 'Aucun exercice dans ce modèle.'}</p>
-    `;
-    card.querySelector('[data-role="edit"]').addEventListener('click', () => openFeticheModal(f));
-    card.querySelector('[data-role="delete"]').addEventListener('click', () => deleteFetiche(f));
-    fetichesListEl.appendChild(card);
-  });
+document.getElementById('btn-toggle-archived').addEventListener('click', () => {
+  archivedOpen = !archivedOpen;
+  renderFetichesList();
+});
+
+async function setFeticheArchived(fetiche, archived) {
+  fetichesStatus.textContent = archived ? 'Archivage…' : 'Restauration…';
+  try {
+    const { error } = await supabaseClient.from('fetiches').update({ archivee: archived }).eq('id', fetiche.id);
+    if (error) throw error;
+    await loadFetichesCache();
+    fetichesStatus.textContent = archived
+      ? `« ${fetiche.nom} » archivée : retrouvez-la dans « Archivées » en bas de page.`
+      : `« ${fetiche.nom} » restaurée.`;
+  } catch (err) {
+    console.error('Erreur archivage fétiche :', err);
+    fetichesStatus.textContent = "Échec de l'opération (voir console). La migration SQL a-t-elle été exécutée ?";
+  }
 }
 
 // --- Modale de création / édition ---
@@ -1679,7 +1731,7 @@ function renderFeticheModalExosList() {
 
   modalFeticheExos.forEach((exo, index) => {
     const row = document.createElement('div');
-    row.className = 'flex items-center gap-2 bg-fonte-panel2 border border-fonte-border px-3 py-1.5';
+    row.className = 'flex items-center gap-2';
 
     const label = document.createElement('span');
     label.className = 'text-sm flex-1';
@@ -1723,7 +1775,11 @@ function renderFeticheModalExosList() {
     });
     row.appendChild(btnRemove);
 
-    feticheModalExosList.appendChild(row);
+    const item = document.createElement('div');
+    item.className = 'bg-fonte-panel2 border border-fonte-border px-3 py-1.5';
+    item.appendChild(row);
+    item.appendChild(buildCibleRow(exo, renderFeticheModalExosList, 'mt-2 mb-1'));
+    feticheModalExosList.appendChild(item);
   });
 }
 
@@ -1829,7 +1885,7 @@ async function createExerciseAndAddToFetiche(nom, uniteCharge) {
 
 function addExoToFeticheModal(exo) {
   if (modalFeticheExos.some((e) => e.id === exo.id)) return;
-  modalFeticheExos.push({ id: exo.id, nom: exo.nom, unite_charge: exo.unite_charge });
+  modalFeticheExos.push({ id: exo.id, nom: exo.nom, unite_charge: exo.unite_charge, cible_nom: null, cible_motif: null });
   renderFeticheModalExosList();
 }
 
@@ -1843,9 +1899,14 @@ function openFeticheModal(fetiche) {
   btnDeleteFetiche.classList.toggle('hidden', !fetiche);
 
   const ids = fetiche ? (fetiche.exercices_ids_json || []) : [];
+  const ciblesSauvees = (fetiche && fetiche.cibles_json) || {};
   modalFeticheExos = ids.map((id) => {
     const exo = exercicesLookup.get(id);
-    return exo ? { id: exo.id, nom: exo.nom, unite_charge: exo.unite_charge } : { id, nom: '(exercice introuvable)', unite_charge: 'total' };
+    const c = ciblesSauvees[id] || null;
+    const base = exo
+      ? { id: exo.id, nom: exo.nom, unite_charge: exo.unite_charge }
+      : { id, nom: '(exercice introuvable)', unite_charge: 'total' };
+    return { ...base, cible_nom: c ? c.nom : null, cible_motif: c ? c.motif : null };
   });
   renderFeticheModalExosList();
 
@@ -1878,6 +1939,10 @@ document.getElementById('btn-save-fetiche').addEventListener('click', async () =
     nom,
     jour_defaut: feticheModalJour.value || null,
     exercices_ids_json: modalFeticheExos.map((e) => e.id),
+    // Cible par défaut de chaque exercice : { idExercice: { nom, motif } }
+    cibles_json: Object.fromEntries(
+      modalFeticheExos.filter((e) => e.cible_nom).map((e) => [e.id, { nom: e.cible_nom, motif: e.cible_motif }])
+    ),
     repos_default_secondes: parseInt(feticheModalRepos.value, 10) || null
   };
 
@@ -1938,10 +2003,13 @@ async function applyFeticheToSession(fetiche, isAuto) {
     if (!exo) return;
     const already = currentSeance.exercices.some((e) => e.exercice_id === exo.id);
     if (!already) {
+      const cibleDefaut = (fetiche.cibles_json || {})[exo.id] || null;
       currentSeance.exercices.push({
         exercice_id: exo.id,
         nom: exo.nom,
         unite_charge: exo.unite_charge,
+        cible_nom: cibleDefaut ? cibleDefaut.nom : null,
+        cible_motif: cibleDefaut ? cibleDefaut.motif : null,
         series: defaultSeriesSet()
       });
       addedCount += 1;
@@ -1963,7 +2031,7 @@ async function applyFeticheToSession(fetiche, isAuto) {
 function maybeAutoLoadFetiche() {
   if (!currentSeance || currentSeance.exercices.length > 0) return;
   const weekday = weekdayKeyForDate(window.appState.selectedDate);
-  const match = fetichesCache.find((f) => f.jour_defaut === weekday);
+  const match = fetichesCache.find((f) => !f.archivee && f.jour_defaut === weekday);
   if (match) applyFeticheToSession(match, true);
 }
 
@@ -2980,9 +3048,12 @@ async function insertCible(nom, motif) {
 }
 
 // --- Ligne "Cible" d'un exercice dans la séance ---
-function buildCibleRow(exo) {
+// onChange : appelé après un changement de cible (par défaut : rafraîchir la séance + brouillon).
+// boxClass : marges du conteneur (la modale fétiche utilise des marges plus serrées).
+function buildCibleRow(exo, onChange, boxClass) {
+  const notify = onChange || (() => { renderExercicesList(); scheduleDraftSave(); });
   const box = document.createElement('div');
-  box.className = 'mb-3';
+  box.className = boxClass || 'mb-3';
 
   const line = document.createElement('div');
   line.className = 'flex items-center gap-2 flex-wrap';
@@ -3058,8 +3129,7 @@ function buildCibleRow(exo) {
       exo.cible_nom = c.nom;
       exo.cible_motif = c.motif;
     }
-    renderExercicesList();
-    scheduleDraftSave();
+    notify();
   });
 
   form.querySelector('[data-role="cancel"]').addEventListener('click', () => form.classList.add('hidden'));
@@ -3075,8 +3145,7 @@ function buildCibleRow(exo) {
       const created = await insertCible(nom, motif);
       exo.cible_nom = created.nom;
       exo.cible_motif = created.motif;
-      renderExercicesList();
-      scheduleDraftSave();
+      notify();
     } catch (err) {
       console.error('Erreur création cible :', err);
       status.textContent = cibleErrorMessage(err, 'Échec de la création (voir console).');
